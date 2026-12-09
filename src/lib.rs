@@ -1,470 +1,385 @@
-//! SigmaOS-last — utmp session listing with durations and reboots
+//! SigmaOS-last — wtmp(5) session listing (sysvinit/util-linux `last`).
 //!
-//! Part of the SigmaOS multi-repository component ecosystem. This crate
-//! declares its interface in `COMPONENT.toml` (`provides` / `depends_on`).
+//! Reads wtmp-format login records and prints sessions newest-first:
+//! user logins with logout/crash/gone status, boot records, and the
+//! `wtmp begins` footer.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+use std::fs;
+use std::io::{self, Read};
+use std::path::Path;
+
+mod tzif;
+
 /// Errors raised by this component.
 #[derive(Debug, thiserror::Error)]
 pub enum ComponentError {
-    /// The requested operation is not supported by this component yet.
-    #[error("unsupported operation: {0}")]
-    Unsupported(&'static str),
-    /// A component with this name is already registered.
-    #[error("duplicate component: {0}")]
-    Duplicate(String),
-    /// A declared dependency is not present in the registry.
-    #[error("missing dependency '{dep}' required by '{component}'")]
-    MissingDependency {
-        /// The component that declared the dependency.
-        component: String,
-        /// The dependency name that could not be resolved.
-        dep: String,
-    },
-    /// The declared dependencies form a cycle and cannot be ordered.
-    #[error("dependency cycle detected involving '{0}'")]
-    DependencyCycle(String),
-    /// The named component is not registered.
-    #[error("unknown component: {0}")]
-    UnknownComponent(String),
+    /// I/O failure.
+    #[error("{0}")]
+    Io(#[from] io::Error),
+    /// Malformed input.
+    #[error("{0}")]
+    Parse(String),
 }
 
-/// Result alias for component operations.
+/// Result alias.
 pub type ComponentResult<T> = Result<T, ComponentError>;
 
-/// The lifecycle contract every SigmaOS component fulfils.
-///
-/// Depending on this trait (rather than a concrete type) is what lets the hub
-/// and other components treat any component polymorphically — interface
-/// segregation + dependency inversion in one place.
-pub trait ComponentLifecycle {
-    /// Initialise the component. Returns `Ok(())` once ready.
-    fn init(&mut self) -> ComponentResult<()>;
-    /// Run the component's primary operation.
-    fn run(&self) -> ComponentResult<()>;
-    /// Release resources. Must be idempotent and safe to call when not ready.
-    fn shutdown(&mut self) -> ComponentResult<()>;
-    /// Whether the component has completed [`ComponentLifecycle::init`].
-    fn is_ready(&self) -> bool;
+/// utmp/wtmp record size.
+pub const UTMP_RECORD_SIZE: usize = 384;
+
+/// ut_type values we render.
+pub const UT_BOOT_TIME: i16 = 2;
+/// ut_type USER_PROCESS.
+pub const UT_USER_PROCESS: i16 = 7;
+/// ut_type DEAD_PROCESS.
+pub const UT_DEAD_PROCESS: i16 = 8;
+
+/// One parsed wtmp record.
+#[derive(Debug, Clone)]
+pub struct WtmpRecord {
+    /// `ut_type`.
+    pub ut_type: i16,
+    /// Process id.
+    pub pid: i32,
+    /// Terminal line.
+    pub line: String,
+    /// Login name.
+    pub user: String,
+    /// Host field (kernel release for boot records).
+    pub host: String,
+    /// Seconds since epoch.
+    pub tv_sec: i32,
+    /// Microseconds.
+    pub tv_usec: i32,
 }
 
-/// A handle to an initialised component instance.
-#[derive(Debug, Default, Clone)]
-pub struct Component {
-    initialised: bool,
+fn cstr(bytes: &[u8]) -> String {
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
 }
 
-impl Component {
-    /// Create a new, uninitialised component handle.
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl ComponentLifecycle for Component {
-    fn init(&mut self) -> ComponentResult<()> {
-        self.initialised = true;
-        Ok(())
-    }
-
-    fn run(&self) -> ComponentResult<()> {
-        if !self.initialised {
-            return Err(ComponentError::Unsupported("not initialised"));
+impl WtmpRecord {
+    /// Parse one 384-byte record.
+    pub fn parse(buf: &[u8]) -> ComponentResult<Self> {
+        if buf.len() < UTMP_RECORD_SIZE {
+            return Err(ComponentError::Parse("short wtmp record".into()));
         }
-        Ok(())
-    }
-
-    fn shutdown(&mut self) -> ComponentResult<()> {
-        self.initialised = false;
-        Ok(())
-    }
-
-    fn is_ready(&self) -> bool {
-        self.initialised
+        let i16at = |o: usize| i16::from_le_bytes([buf[o], buf[o + 1]]);
+        let i32at = |o: usize| i32::from_le_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]);
+        Ok(Self {
+            ut_type: i16at(0),
+            pid: i32at(4),
+            line: cstr(&buf[8..40]),
+            user: cstr(&buf[44..76]),
+            host: cstr(&buf[76..332]),
+            tv_sec: i32at(340),
+            tv_usec: i32at(344),
+        })
     }
 }
 
-/// Owns a set of [`ComponentLifecycle`] implementations and drives them in
-/// dependency order.
+/// Read all complete records from a wtmp-format file.
+pub fn read_wtmp(path: &Path) -> ComponentResult<Vec<WtmpRecord>> {
+    let mut f = fs::File::open(path)?;
+    let mut data = Vec::new();
+    f.read_to_end(&mut data)?;
+    let n = data.len() / UTMP_RECORD_SIZE;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        out.push(WtmpRecord::parse(
+            &data[i * UTMP_RECORD_SIZE..(i + 1) * UTMP_RECORD_SIZE],
+        )?);
+    }
+    Ok(out)
+}
+
+/// Days-from-civil → (year, month, day, hh, mm, ss) in UTC.
+pub fn civil_from_unix(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
+    let days = secs.div_euclid(86400);
+    let rem = secs.rem_euclid(86400);
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let year = if m <= 2 { y + 1 } else { y };
+    (
+        year,
+        m,
+        d,
+        (rem / 3600) as u32,
+        ((rem % 3600) / 60) as u32,
+        (rem % 60) as u32,
+    )
+}
+
+const WDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// Local UTC offset (seconds east) for `secs`, via TZif `/etc/localtime`.
+pub fn tz_offset(secs: i64) -> i64 {
+    tzif::offset_for(secs)
+}
+
+/// `Wed Nov 15 06:46` style timestamp (local time).
+pub fn fmt_login_time(secs: i64) -> String {
+    let lt = secs + tz_offset(secs);
+    let (_y, m, d, h, mi, _s) = civil_from_unix(lt);
+    let wd = WDAYS[(((lt.div_euclid(86400)) + 4).rem_euclid(7)) as usize];
+    format!(
+        "{} {} {:2} {:02}:{:02}",
+        wd,
+        MONTHS[(m - 1) as usize],
+        d,
+        h,
+        mi
+    )
+}
+
+/// `Wed Nov 15 03:43:20 2023` style timestamp (wtmp begins line, local).
+pub fn fmt_full_time(secs: i64) -> String {
+    let lt = secs + tz_offset(secs);
+    let (y, m, d, h, mi, s) = civil_from_unix(lt);
+    let wd = WDAYS[(((lt.div_euclid(86400)) + 4).rem_euclid(7)) as usize];
+    format!(
+        "{} {} {:2} {:02}:{:02}:{:02} {}",
+        wd,
+        MONTHS[(m - 1) as usize],
+        d,
+        h,
+        mi,
+        s,
+        y
+    )
+}
+
+/// `YYYY-MM-DD HH:MM` for `-F` full-times mode (local time).
+pub fn fmt_iso_time(secs: i64) -> String {
+    let lt = secs + tz_offset(secs);
+    let (y, m, d, h, mi, _s) = civil_from_unix(lt);
+    format!("{:04}-{:02}-{:02} {:02}:{:02}", y, m, d, h, mi)
+}
+
+/// `HH:MM` logout stamp (local time) — `last` omits the date here.
+pub fn fmt_hhmm(secs: i64) -> String {
+    let lt = secs + tz_offset(secs);
+    let (_y, _m, _d, h, mi, _s) = civil_from_unix(lt);
+    format!("{:02}:{:02}", h, mi)
+}
+
+/// `(HH:MM)` or `(d+HH:MM)` duration; negative spans render `(-d+HH:MM)`.
+pub fn fmt_duration(secs: i64) -> String {
+    let days = secs / 86400;
+    let rem = secs % 86400;
+    let (h, m) = (rem.abs() / 3600, (rem.abs() % 3600) / 60);
+    if days != 0 {
+        format!("({}+{:02}:{:02})", days, h, m)
+    } else if secs < 0 {
+        format!("(-{:02}:{:02})", h, m)
+    } else {
+        format!("({:02}:{:02})", h, m)
+    }
+}
+
+/// Render `last` output lines (without the trailing begins footer).
 ///
-/// The registry only ever sees trait objects (`Box<dyn ComponentLifecycle>`),
-/// so any component — including components from other repositories — can be
-/// composed without the registry knowing their concrete types (dependency
-/// inversion). `init_all` topologically sorts by declared dependencies and
-/// `shutdown_all` tears down in reverse order; both fail fast on missing
-/// dependencies or cycles rather than booting a half-wired system.
-#[derive(Default)]
-pub struct ComponentRegistry {
-    /// name -> component instance
-    components: std::collections::BTreeMap<String, Box<dyn ComponentLifecycle>>,
-    /// name -> names this component declared it depends on
-    dependencies: std::collections::BTreeMap<String, Vec<String>>,
-}
-
-impl ComponentRegistry {
-    /// Create an empty registry.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Register `component` under `name`.
-    ///
-    /// `depends_on` lists the *names* of other components that must be
-    /// initialised first. Dependencies may be registered after this call —
-    /// ordering is resolved lazily by [`ComponentRegistry::init_all`].
-    pub fn register(
-        &mut self,
-        name: impl Into<String>,
-        depends_on: &[&str],
-        component: impl ComponentLifecycle + 'static,
-    ) -> ComponentResult<()> {
-        let name = name.into();
-        if self.components.contains_key(&name) {
-            return Err(ComponentError::Duplicate(name));
-        }
-        self.dependencies.insert(
-            name.clone(),
-            depends_on.iter().map(|d| (*d).to_string()).collect(),
-        );
-        self.components.insert(name, Box::new(component));
-        Ok(())
-    }
-
-    /// Borrow a registered component by name.
-    pub fn get(&self, name: &str) -> Option<&dyn ComponentLifecycle> {
-        self.components.get(name).map(|c| c.as_ref())
-    }
-
-    /// Number of registered components.
-    pub fn len(&self) -> usize {
-        self.components.len()
-    }
-
-    /// Whether the registry is empty.
-    pub fn is_empty(&self) -> bool {
-        self.components.is_empty()
-    }
-
-    /// Compute dependency-safe init order via DFS with cycle detection.
-    fn init_order(&self) -> ComponentResult<Vec<String>> {
-        let mut order = Vec::with_capacity(self.components.len());
-        let mut state: std::collections::BTreeMap<&str, u8> = std::collections::BTreeMap::new(); // 0=unvisited 1=in-stack 2=done
-
-        fn visit<'a>(
-            name: &'a str,
-            deps: &'a std::collections::BTreeMap<String, Vec<String>>,
-            state: &mut std::collections::BTreeMap<&'a str, u8>,
-            order: &mut Vec<String>,
-        ) -> ComponentResult<()> {
-            match state.get(name).copied().unwrap_or(0) {
-                2 => return Ok(()),
-                1 => return Err(ComponentError::DependencyCycle(name.to_string())),
-                _ => {}
-            }
-            state.insert(name, 1);
-            if let Some(list) = deps.get(name) {
-                for dep in list {
-                    if !deps.contains_key(dep) {
-                        return Err(ComponentError::MissingDependency {
-                            component: name.to_string(),
-                            dep: dep.clone(),
-                        });
+/// `full_names` disables the 8-char truncation (`-w`); `full_times`
+/// switches login/logout stamps to ISO (`-F`). `limit` caps entries (`-n`).
+pub fn render_last(
+    recs: &[WtmpRecord],
+    user_filter: Option<&str>,
+    limit: Option<usize>,
+    full_names: bool,
+    full_times: bool,
+) -> String {
+    // Pair USER_PROCESS ↔ DEAD_PROCESS positionally per terminal line:
+    // a DEAD record closes the most recent still-open login on its
+    // ut_line (dead pids are often 0, so pid can't be the key).
+    let mut open: std::collections::HashMap<&str, Vec<usize>> = std::collections::HashMap::new();
+    let mut logout_of: std::collections::HashMap<usize, i64> = std::collections::HashMap::new();
+    for (i, r) in recs.iter().enumerate() {
+        match r.ut_type {
+            UT_USER_PROCESS => open.entry(r.line.as_str()).or_default().push(i),
+            UT_DEAD_PROCESS => {
+                if let Some(stack) = open.get_mut(r.line.as_str()) {
+                    if let Some(ui) = stack.pop() {
+                        logout_of.insert(ui, r.tv_sec as i64);
                     }
-                    visit(dep, deps, state, order)?;
                 }
             }
-            state.insert(name, 2);
-            order.push(name.to_string());
-            Ok(())
+            _ => {}
         }
-
-        for name in self.components.keys() {
-            visit(name, &self.dependencies, &mut state, &mut order)?;
-        }
-        Ok(order)
     }
+    // Terminators: type-1 RUN_LVL records with ut_user == "shutdown"
+    // mark clean shutdowns; BOOT_TIME records mark (re)boots. For each
+    // index, the next shutdown and next boot later in file order.
+    let is_shutdown = |r: &WtmpRecord| r.ut_type == 1 && r.user == "shutdown";
+    // For each index: next shutdown index, next boot index, and the
+    // nearer of the two terminator events.
+    let mut next_shutdown = vec![usize::MAX; recs.len()];
+    let mut next_term = vec![usize::MAX; recs.len()];
+    let (mut ns, mut nt) = (usize::MAX, usize::MAX);
+    for i in (0..recs.len()).rev() {
+        next_shutdown[i] = ns;
+        next_term[i] = nt;
+        let r = &recs[i];
+        if is_shutdown(r) {
+            ns = i;
+            nt = i;
+        } else if r.ut_type == UT_BOOT_TIME {
+            nt = i;
+        }
+    }
+    let term_secs = |i: usize| recs[i].tv_sec as i64;
 
-    /// Initialise every component in dependency order.
-    ///
-    /// Fails fast: if any component fails to init, already-initialised
-    /// components are shut down (reverse order) before the error returns,
-    /// so the registry never reports a half-ready fleet.
-    pub fn init_all(&mut self) -> ComponentResult<()> {
-        let order = self.init_order()?;
-        let mut done = 0usize;
-        for name in &order {
-            if let Some(c) = self.components.get_mut(name) {
-                if let Err(e) = c.init() {
-                    // Roll back what we started, newest first.
-                    for prev in order[..done].iter().rev() {
-                        if let Some(p) = self.components.get_mut(prev) {
-                            let _ = p.shutdown();
+    let tw = if full_times { 24 } else { 5 };
+    let fmt_t = |secs: i64| {
+        if full_times {
+            fmt_full_time(secs)
+        } else {
+            fmt_login_time(secs)
+        }
+    };
+    let fmt_logout = |secs: i64| {
+        if full_times {
+            fmt_full_time(secs)
+        } else {
+            fmt_hhmm(secs)
+        }
+    };
+
+    let mut out = String::new();
+    let mut shown = 0usize;
+    // Newest first.
+    for (i, r) in recs.iter().enumerate().rev() {
+        if limit.map_or(false, |l| shown >= l) {
+            break;
+        }
+        let t = r.tv_sec as i64;
+        match r.ut_type {
+            UT_BOOT_TIME => {
+                if user_filter.is_some() {
+                    continue;
+                }
+                // A boot "ends" at the next shutdown marker; the last
+                // boot of the current uptime shows "still running".
+                let status = if next_shutdown[i] != usize::MAX {
+                    let dt = term_secs(next_shutdown[i]);
+                    format!(
+                        "- {:<tw$} {:>8}",
+                        fmt_logout(dt),
+                        fmt_duration(dt - t),
+                        tw = tw
+                    )
+                } else {
+                    "  still running".to_string()
+                };
+                out.push_str(&format!(
+                    "{} {} {} {} {}\n",
+                    pad_field("reboot", 8, false),
+                    pad_field("system boot", 12, false),
+                    pad_field(&r.host, 16, full_names),
+                    fmt_t(t),
+                    status
+                ));
+                shown += 1;
+            }
+            UT_USER_PROCESS => {
+                if let Some(f) = user_filter {
+                    if r.user != f {
+                        continue;
+                    }
+                }
+                let logout = logout_of.get(&i).copied();
+                let status = if let Some(dt) = logout {
+                    format!(
+                        "- {:<tw$} {:>8}",
+                        fmt_logout(dt),
+                        fmt_duration(dt - t),
+                        tw = tw
+                    )
+                } else {
+                    // First terminator after the login decides the
+                    // status: shutdown → down, boot → crash.
+                    let ti = next_term[i];
+                    if ti == usize::MAX {
+                        if full_times {
+                            "  gone - no logout".to_string()
+                        } else {
+                            "   gone - no logout".to_string()
+                        }
+                    } else {
+                        let dt = term_secs(ti);
+                        if is_shutdown(&recs[ti]) {
+                            format!("- {:<tw$} {:>8}", "down", fmt_duration(dt - t), tw = tw)
+                        } else {
+                            format!("- {:<tw$} {:>8}", "crash", fmt_duration(dt - t), tw = tw)
                         }
                     }
-                    return Err(e);
-                }
-                done += 1;
+                };
+                out.push_str(&format!(
+                    "{} {} {} {} {}\n",
+                    pad_field(&r.user, 8, full_names),
+                    pad_field(&r.line, 12, false),
+                    pad_field(&r.host, 16, full_names),
+                    fmt_t(t),
+                    status,
+                ));
+                shown += 1;
             }
-        }
-        Ok(())
-    }
-
-    /// Shut down every component in reverse dependency order.
-    ///
-    /// Individual shutdown failures are collected and reported as
-    /// [`ComponentError::Unsupported`]; shutdown is best-effort because a
-    /// component may already be partially torn down.
-    pub fn shutdown_all(&mut self) -> ComponentResult<()> {
-        let order = self.init_order()?;
-        let mut first_err = None;
-        for name in order.iter().rev() {
-            if let Some(c) = self.components.get_mut(name) {
-                if let Err(e) = c.shutdown() {
-                    if first_err.is_none() {
-                        first_err = Some(e);
-                    }
-                }
-            }
-        }
-        match first_err {
-            Some(e) => Err(e),
-            None => Ok(()),
+            _ => {}
         }
     }
+    out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Arrange-Act-Assert
-    #[test]
-    fn init_marks_component_ready() {
-        // Arrange
-        let mut c = Component::new();
-        assert!(!c.is_ready());
-
-        // Act
-        c.init().unwrap();
-
-        // Assert
-        assert!(c.is_ready());
+/// Pad `s` to column width `w`; `full` pads but never truncates.
+fn pad_field(s: &str, w: usize, full: bool) -> String {
+    if full {
+        return format!("{:<w$}", s, w = w);
     }
+    let t: String = s.chars().take(w).collect();
+    format!("{:<w$}", t, w = w)
+}
 
-    #[test]
-    fn run_requires_init() {
-        // Arrange
-        let c = Component::new();
-
-        // Act
-        let res = c.run();
-
-        // Assert
-        assert!(res.is_err());
+/// Full `last` output including blank line and `<name> begins` footer.
+/// `file_name` is the basename shown in the footer (e.g. `wtmp`).
+pub fn last_output_named(
+    recs: &[WtmpRecord],
+    user_filter: Option<&str>,
+    limit: Option<usize>,
+    full_names: bool,
+    full_times: bool,
+    file_name: &str,
+) -> String {
+    let mut s = render_last(recs, user_filter, limit, full_names, full_times);
+    s.push('\n');
+    if let Some(first) = recs.first() {
+        s.push_str(&format!(
+            "{} begins {}\n",
+            file_name,
+            fmt_full_time(first.tv_sec as i64)
+        ));
     }
+    s
+}
 
-    #[test]
-    fn shutdown_resets_readiness() {
-        // Arrange
-        let mut c = Component::new();
-        c.init().unwrap();
-        assert!(c.is_ready());
-
-        // Act
-        c.shutdown().unwrap();
-
-        // Assert
-        assert!(!c.is_ready());
-        assert!(c.run().is_err());
-    }
-
-    // Polymorphism: any ComponentLifecycle can be driven through the trait.
-    #[test]
-    fn lifecycle_works_through_trait_object() {
-        // Arrange
-        let mut c: Box<dyn ComponentLifecycle> = Box::new(Component::new());
-
-        // Act + Assert
-        assert!(!c.is_ready());
-        c.init().unwrap();
-        assert!(c.is_ready());
-        c.run().unwrap();
-        c.shutdown().unwrap();
-        assert!(!c.is_ready());
-    }
-
-    // ── ComponentRegistry ────────────────────────────────────────────────────
-
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    /// Test double that records lifecycle calls into a shared log.
-    struct RecordingComponent {
-        log: Rc<RefCell<Vec<String>>>,
-        tag: &'static str,
-        fail_init: bool,
-    }
-
-    impl RecordingComponent {
-        fn new(tag: &'static str, log: &Rc<RefCell<Vec<String>>>) -> Self {
-            Self {
-                log: log.clone(),
-                tag,
-                fail_init: false,
-            }
-        }
-        fn failing(tag: &'static str, log: &Rc<RefCell<Vec<String>>>) -> Self {
-            Self {
-                log: log.clone(),
-                tag,
-                fail_init: true,
-            }
-        }
-    }
-
-    impl ComponentLifecycle for RecordingComponent {
-        fn init(&mut self) -> ComponentResult<()> {
-            self.log.borrow_mut().push(format!("init:{}", self.tag));
-            if self.fail_init {
-                return Err(ComponentError::Unsupported("forced init failure"));
-            }
-            Ok(())
-        }
-        fn run(&self) -> ComponentResult<()> {
-            Ok(())
-        }
-        fn shutdown(&mut self) -> ComponentResult<()> {
-            self.log.borrow_mut().push(format!("shutdown:{}", self.tag));
-            Ok(())
-        }
-        fn is_ready(&self) -> bool {
-            true
-        }
-    }
-
-    #[test]
-    fn registry_inits_in_dependency_order() {
-        // Arrange — consumer registered BEFORE its dependency to prove
-        // ordering comes from declarations, not registration sequence.
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register(
-            "consumer",
-            &["provider"],
-            RecordingComponent::new("consumer", &log),
-        )
-        .unwrap();
-        reg.register("provider", &[], RecordingComponent::new("provider", &log))
-            .unwrap();
-
-        // Act
-        reg.init_all().unwrap();
-
-        // Assert
-        assert_eq!(
-            *log.borrow(),
-            vec!["init:provider".to_string(), "init:consumer".to_string()]
-        );
-    }
-
-    #[test]
-    fn registry_shutdown_runs_in_reverse_order() {
-        // Arrange
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("a", &[], RecordingComponent::new("a", &log))
-            .unwrap();
-        reg.register("b", &["a"], RecordingComponent::new("b", &log))
-            .unwrap();
-        reg.init_all().unwrap();
-        log.borrow_mut().clear();
-
-        // Act
-        reg.shutdown_all().unwrap();
-
-        // Assert — b depends on a, so b shuts down first
-        assert_eq!(
-            *log.borrow(),
-            vec!["shutdown:b".to_string(), "shutdown:a".to_string()]
-        );
-    }
-
-    #[test]
-    fn registry_rejects_missing_dependency() {
-        // Arrange
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("app", &["ghost"], RecordingComponent::new("app", &log))
-            .unwrap();
-
-        // Act
-        let res = reg.init_all();
-
-        // Assert
-        assert!(matches!(res, Err(ComponentError::MissingDependency { .. })));
-    }
-
-    #[test]
-    fn registry_rejects_dependency_cycle() {
-        // Arrange
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("x", &["y"], RecordingComponent::new("x", &log))
-            .unwrap();
-        reg.register("y", &["x"], RecordingComponent::new("y", &log))
-            .unwrap();
-
-        // Act
-        let res = reg.init_all();
-
-        // Assert
-        assert!(matches!(res, Err(ComponentError::DependencyCycle(_))));
-    }
-
-    #[test]
-    fn registry_rejects_duplicate_names() {
-        // Arrange
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("dup", &[], RecordingComponent::new("dup", &log))
-            .unwrap();
-
-        // Act
-        let res = reg.register("dup", &[], RecordingComponent::new("dup2", &log));
-
-        // Assert
-        assert!(matches!(res, Err(ComponentError::Duplicate(_))));
-    }
-
-    #[test]
-    fn registry_rolls_back_partial_init_on_failure() {
-        // Arrange — provider inits fine, consumer fails: provider must be
-        // shut down so the fleet is not left half-ready.
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("provider", &[], RecordingComponent::new("provider", &log))
-            .unwrap();
-        reg.register(
-            "consumer",
-            &["provider"],
-            RecordingComponent::failing("consumer", &log),
-        )
-        .unwrap();
-
-        // Act
-        let res = reg.init_all();
-
-        // Assert
-        assert!(res.is_err());
-        assert_eq!(
-            *log.borrow(),
-            vec![
-                "init:provider".to_string(),
-                "init:consumer".to_string(),
-                "shutdown:provider".to_string(),
-            ]
-        );
-    }
+/// Full `last` output with the default `wtmp` footer name.
+pub fn last_output(
+    recs: &[WtmpRecord],
+    user_filter: Option<&str>,
+    limit: Option<usize>,
+    full_names: bool,
+    full_times: bool,
+) -> String {
+    last_output_named(recs, user_filter, limit, full_names, full_times, "wtmp")
 }
