@@ -11,12 +11,12 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Implementation:** Rust crate — 3 source file(s), ~622 LOC
 - **Language:** rust · **Maturity:** Scaffold
 - **Tests:** `tests/` present · **CI workflows:** 2
-- **Last commit:** feat: last — wtmp session listing, byte-identical vs sysvinit last (2026-12-09)
-- **Working tree:** 2 uncommitted change(s)
+- **Last commit:** chore: fleet files (AGENTS/tools-sigmaos/status) + final fixes (2026-12-09)
+- **Working tree:** clean
 
 ## Connection status
 
-- **Origin:** https://github.com/AaryanSinghChauhan09/last.git
+- **Origin:** https://github.com/AaryanSinghChauhan09/SigmaOS-last.git
 - **Unpushed commits:** 0
 - **Registry:** declared in COMPONENTS.toml
 - **Interconnect:** `tools-sigmaos.sh` present
