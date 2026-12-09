@@ -1,4 +1,4 @@
-//! last — utmp session listing with durations and reboots
+//! SigmaOS-last — utmp session listing with durations and reboots
 //!
 //! Part of the SigmaOS multi-repository component ecosystem. This crate
 //! declares its interface in `COMPONENT.toml` (`provides` / `depends_on`).

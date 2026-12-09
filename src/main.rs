@@ -1,8 +1,8 @@
-//! last — thin CLI entry point.
+//! SigmaOS-last — thin CLI entry point.
 //!
 //! The library lives in `src/lib.rs`; this binary only wires argv/stdout.
 
-use last_lib::{Component, ComponentLifecycle};
+use sigmaos_last::{Component, ComponentLifecycle};
 
 fn main() {
     let mut component = Component::new();

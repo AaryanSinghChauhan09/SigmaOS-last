@@ -1,20 +1,24 @@
 [package]
-name = "last"
+name = "sigmaos-last"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
 authors = ["SigmaOS Contributors"]
 description = "SigmaOS component: last"
-repository = "https://github.com/AaryanSinghChauhan09/last"
+repository = "https://github.com/AaryanSinghChauhan09/SigmaOS-last"
 license = "GPL-3.0-or-later"
 keywords = ["sigmaos", "os", "systems"]
 categories = ["os"]
 publish = false
 
 [lib]
-name = "last_lib"
+name = "sigmaos_last"
 path = "src/lib.rs"
 crate-type = ["rlib"]
+
+[[bin]]
+name = "last"
+path = "src/main.rs"
 
 [dependencies]
 thiserror = "1.0"

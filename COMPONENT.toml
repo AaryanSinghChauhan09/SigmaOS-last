@@ -1,5 +1,5 @@
 [component]
-name = "last"
+name = "SigmaOS-last"
 tier = 2
 stability = "scaffold"
 language = "rust"
