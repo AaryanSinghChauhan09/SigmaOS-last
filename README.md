@@ -31,7 +31,7 @@ Options:
 - `-x, --system` — include shutdown/runlevel entries
 - `-a, --hostlast` — move the host column to the end of the line
 - `-R, --nohost` — suppress the host column
-- `-w, --fulltimes` — widen name/domain columns (full-width output)
+- `-w, --fullnames` — widen the user and domain columns
 - `-F, --fulltimes` — ctime timestamps with seconds at both ends
 - `-i, --ip` — numeric IP rendering instead of DNS names
 - `-d, --dns` — reverse-DNS lookup of host addresses
