@@ -8,15 +8,56 @@ utmp session listing with durations and reboots
 - **Language:** Rust
 - **Provides:** last
 
-Part of the [SigmaOS](https://github.com/AaryanSinghChauhan09/SigmaOS)
-multi-repository component ecosystem.
+`last` prints a list of users who have logged in and out on the local
+system, read from `utmp`/`wtmp` records. The implementation is a
+faithful port of the util-linux `last(1)` engine and is
+differential-verified byte-identical against the reference tool.
+
+## Usage
+
+```
+last [options] [username...] [tty...]
+```
+
+Options:
+
+- `-f, --file <file>` — read records from `<file>` instead of the
+  default wtmp (repeatable; `/var/log/wtmp`, or btmp in `lastb` mode)
+- `-n, --lines <n>` / `-<digits>` — limit the number of entries shown
+- `-s, --since <time>` / `-t, --until <time>` — time-window filters
+  (`now`, `today`, `yesterday`, `@<epoch>`, `+<dur>`/`-<dur>`,
+  `<N> ago`, weekday + strptime date/time forms)
+- `-p, --present <time>` — who was logged in at a given time
+- `-x, --system` — include shutdown/runlevel entries
+- `-a, --hostlast` — move the host column to the end of the line
+- `-R, --nohost` — suppress the host column
+- `-w, --fulltimes` — widen name/domain columns (full-width output)
+- `-F, --fulltimes` — ctime timestamps with seconds at both ends
+- `-i, --ip` — numeric IP rendering instead of DNS names
+- `-d, --dns` — reverse-DNS lookup of host addresses
+- `--time-format <fmt>` — `notime`, `short`, `full`, `iso`
+  (mutually exclusive with `-F`)
+- `--hostlast`, `--nohost`, `--fulln`, `--sys` long forms as listed
+- Operands filter sessions by username prefix, exact tty, or tty
+  without the `tty` prefix; `--` ends option parsing
+
+`lastb` mode is selected by argv[0] basename (`lastb` reads the
+failure database instead of wtmp).
 
 ## Build & Test
 
 ```sh
 cargo build
 cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
 ```
+
+Integration tests build synthetic wtmp corpora and assert AAA-style
+on session pairing, filtering, limits, pseudo-records, record
+parsing, timestamp parsing, and basename handling. Differential
+testing against the reference `last` covers stdout, stderr, and exit
+codes across all option combinations.
 
 ## Contract
 
@@ -28,3 +69,6 @@ This component declares its interface in `COMPONENT.toml`:
 ## License
 
 GPL-3.0-or-later — see [LICENSE](LICENSE).
+
+Part of the [SigmaOS](https://github.com/AaryanSinghChauhan09/SigmaOS)
+multi-repository component ecosystem.

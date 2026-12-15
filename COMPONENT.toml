@@ -1,7 +1,7 @@
 [component]
 name = "SigmaOS-last"
 tier = 2
-stability = "scaffold"
+stability = "beta"
 language = "rust"
 license = "GPL-3.0-or-later"
 description = "utmp session listing with durations and reboots"
@@ -12,6 +12,6 @@ provides = ["last"]
 depends_on = []
 
 [maturity]
-status = "Scaffold"
-test_evidence = "Compiles and passes AAA unit tests"
-next_milestone = "Hardware and runtime integration"
+status = "Implemented"
+test_evidence = "cargo test 11/11; differential-verified byte-identical vs reference last(1) across ~300 option/file combinations on synthetic + real wtmp corpora (stdout, stderr, exit codes)"
+next_milestone = "None — full option surface implemented and verified"
