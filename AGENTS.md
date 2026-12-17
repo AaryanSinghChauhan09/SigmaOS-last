@@ -35,3 +35,7 @@ cargo fmt --check
 - Fidelity target: byte-identical observable behaviour vs the
   reference `last` tool where applicable (verified by differential
   testing on synthetic and real wtmp corpora).
+
+## Repository Skill
+
+- Read `.agents/skills/sigmaos-last-maintenance/SKILL.md` before changing code, tests, manifests, or documentation.
