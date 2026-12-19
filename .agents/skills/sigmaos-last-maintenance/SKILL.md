@@ -1,6 +1,6 @@
 ---
 name: sigmaos-last-maintenance
-description: Maintain SigmaOS-last (system): utmp session listing with durations and reboots
+description: "Maintain SigmaOS-last (system): utmp session listing with durations and reboots"
 ---
 
 # SigmaOS-last Maintenance & Parity Skill
