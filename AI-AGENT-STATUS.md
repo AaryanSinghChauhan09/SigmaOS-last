@@ -8,7 +8,7 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-last
 - **Description:** utmp session listing with durations and reboots
-- **Implementation:** Rust crate — 3 source file(s), ~2152 LOC
+- **Implementation:** Rust — 4 source file(s), ~2421 LOC + 1 shell script(s), ~4 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 3
 - **Last commit:** docs(contributing): replace stub with fleet-standard guide (2026-12-21)
