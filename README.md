@@ -6,7 +6,7 @@ utmp session listing with durations and reboots
 - **Engine:** last
 - **Tier:** 2
 - **Language:** Rust
-- **Provides:** last
+- **Provides:** `last`
 
 `last` prints a list of users who have logged in and out on the local
 system, read from `utmp`/`wtmp` records. The implementation is a
