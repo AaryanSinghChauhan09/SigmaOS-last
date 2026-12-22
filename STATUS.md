@@ -15,7 +15,7 @@
 
 ## Contract
 
-- Provides:  last
+- Provides:  `last`
 - Depends on:  
 - Interconnect hook: `tools-sigmaos.sh`
 
