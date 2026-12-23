@@ -8,7 +8,7 @@ description = "utmp session listing with durations and reboots"
 upstream = []
 
 [contract]
-provides = ["last"]
+provides = ["last", "sigmaos-last"]
 depends_on = []
 
 [maturity]
