@@ -10,7 +10,7 @@ utmp session listing with durations and reboots
 
 `last` prints a list of users who have logged in and out on the local
 system, read from `utmp`/`wtmp` records. The implementation is a
-faithful port of the util-linux `last(1)` engine and is
+SigmaOS-native `last(1)` engine and is
 differential-verified byte-identical against the reference tool.
 
 ## Usage
