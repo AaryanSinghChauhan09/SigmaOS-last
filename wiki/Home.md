@@ -1,15 +1,22 @@
-# SigmaOS-last Wiki
+# SigmaOS-last
 
-Welcome to the SigmaOS-last documentation.
+utmp session listing with durations and reboots
 
-utmp session listing with durations and reboots.
+## Overview
+
+`SigmaOS-last` — utmp session listing with durations and reboots. It follows the fleet-wide
+engineering principles: single responsibility, fail-fast errors, secure
+defaults, AAA-tested code, and SigmaOS identity only.
+
+## Component Contract
+
+See `COMPONENT.toml` for the machine-readable contract (`provides`,
+`depends_on`, maturity). See `AGENTS.md` for agent/contributor rules.
 
 ## Pages
 
-- [last_Wiki](last_Wiki.md)
+- [last_Wiki](last_Wiki.md) — component details and verification
 
-## Quick links
+## See Also
 
-- [README](../README.md) — quick-start and usage
-- [COMPONENT.toml](../COMPONENT.toml) — SigmaOS component metadata
-- [STATUS.md](../STATUS.md) — component status and agent notes
+- [SigmaOS](https://github.com/AaryanSinghChauhan09/SigmaOS) — fleet connector and registry
