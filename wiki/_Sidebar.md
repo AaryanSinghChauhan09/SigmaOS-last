@@ -1,6 +1,7 @@
 ## SigmaOS-last
 
 - [Home](Home.md)
+- [Development-Plan](Development-Plan.md) — SigmaOS-last — Development Plan
 - [last_Wiki](last_Wiki.md) — SigmaOS-last Component Wiki
 
 ## Fleet
